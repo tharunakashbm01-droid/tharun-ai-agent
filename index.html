@@ -1,0 +1,146 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { margin:0; background:#0a0e15; color:#e6edf3; font-family:Arial,sans-serif; }
+    button { border:0; border-radius:8px; padding:7px 11px; font-weight:600; cursor:pointer; }
+    #start { background:#1d4ed8; color:#fff; }
+    #stop { background:#3b1518; color:#f87171; margin-left:6px; }
+    #repeat { background:#183a2c; color:#6ee7b7; margin-left:6px; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    #status { font-size:12px; color:#93a4bb; margin-top:6px; min-height:16px; }
+  </style>
+</head>
+<body>
+  <button id="start">🎤 Start speaking</button>
+  <button id="stop">⏹ Stop</button>
+  <button id="repeat">🔊 Enable sound</button>
+  <div id="status">Press Start speaking and allow microphone access.</div>
+
+  <script>
+    // --- Streamlit V1 component plumbing (no external dependencies) ---
+    function sendMessageToStreamlitClient(type, data) {
+      var outData = Object.assign({ isStreamlitMessage: true, type: type }, data);
+      window.parent.postMessage(outData, "*");
+    }
+    function init() {
+      sendMessageToStreamlitClient("streamlit:componentReady", { apiVersion: 1 });
+    }
+    function sendDataToPython(value) {
+      sendMessageToStreamlitClient("streamlit:setComponentValue", {
+        value: value,
+        dataType: "json"
+      });
+    }
+    function setFrameHeight(height) {
+      sendMessageToStreamlitClient("streamlit:setFrameHeight", { height: height });
+    }
+
+    var currentLang = "en-US";
+    var currentReply = "";
+    var lastSpokenTs = 0;
+    var recognition = null;
+    var startBtn = document.getElementById("start");
+    var stopBtn = document.getElementById("stop");
+    var repeatBtn = document.getElementById("repeat");
+    var statusEl = document.getElementById("status");
+
+    function pickVoice(lang) {
+      var voices = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+      var base = String(lang || "en").split("-")[0].toLowerCase();
+      return voices.find(function (v) { return v.lang.toLowerCase().startsWith(base); });
+    }
+
+    function speakReply(text, lang) {
+      if (!text) return;
+      if (!("speechSynthesis" in window)) {
+        statusEl.textContent = "Speech playback is not supported in this browser.";
+        return;
+      }
+      speechSynthesis.resume();
+      speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(text);
+      u.lang = lang || "en-US";
+      var voice = pickVoice(u.lang);
+      if (voice) u.voice = voice;
+      u.rate = 1;
+      u.onstart = function () { statusEl.textContent = "Speaking reply..."; };
+      u.onend = function () { statusEl.textContent = "Done. Press Start speaking to talk again."; };
+      u.onerror = function (event) {
+        if (event && (event.error === "interrupted" || event.error === "canceled")) return;
+        statusEl.textContent = "Speech blocked. Tap 🔊 Enable sound / Repeat, then ask again.";
+      };
+      speechSynthesis.speak(u);
+    }
+
+    var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      startBtn.disabled = true;
+      stopBtn.disabled = true;
+      statusEl.textContent = "Speech recognition is not supported in this browser. Use the typed box below.";
+    } else {
+      recognition = new SpeechRecognition();
+      recognition.continuous = false;
+      recognition.interimResults = false;
+
+      recognition.onresult = function (event) {
+        var text = event.results[0][0].transcript;
+        statusEl.textContent = "Heard: " + text;
+        sendDataToPython({ text: text, ts: Date.now() });
+      };
+      recognition.onerror = function (event) {
+        statusEl.textContent = "Mic error: " + event.error + ". Allow microphone access or type instead.";
+        sendDataToPython({ error: event.error, ts: Date.now() });
+      };
+      recognition.onend = function () {
+        startBtn.disabled = false;
+      };
+
+      startBtn.onclick = function () {
+        recognition.lang = currentLang;
+        // Unlock browser speech playback during this user gesture.
+        if (window.speechSynthesis) speechSynthesis.resume();
+        statusEl.textContent = "Listening...";
+        startBtn.disabled = true;
+        try {
+          recognition.start();
+        } catch (e) {
+          startBtn.disabled = false;
+          statusEl.textContent = "Mic is already starting. Try again in a moment.";
+        }
+      };
+      stopBtn.onclick = function () {
+        if (recognition) recognition.stop();
+        statusEl.textContent = "Stopped listening.";
+      };
+    }
+
+    repeatBtn.onclick = function () {
+      if (window.speechSynthesis) speechSynthesis.resume();
+      if (currentReply) {
+        speakReply(currentReply, currentLang);
+      } else {
+        statusEl.textContent = "Sound enabled. Ask a question.";
+      }
+    };
+
+    window.addEventListener("message", function (event) {
+      if (event.data.type !== "streamlit:render") return;
+      var args = event.data.args || {};
+      currentLang = args.lang || "en-US";
+      currentReply = args.reply || "";
+      repeatBtn.textContent = currentReply ? "🔊 Repeat reply" : "🔊 Enable sound";
+      var replyTs = Number(args.replyTs || 0);
+      if (currentReply && replyTs && replyTs !== lastSpokenTs) {
+        lastSpokenTs = replyTs;
+        speakReply(currentReply, currentLang);
+      }
+    });
+    init();
+    window.addEventListener("load", function () {
+      setTimeout(function () { setFrameHeight(92); }, 0);
+    });
+  </script>
+</body>
+</html>
