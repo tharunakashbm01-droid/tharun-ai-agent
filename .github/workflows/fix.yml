@@ -1,0 +1,31 @@
+name: Fix project structure
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore folders
+        run: |
+          mkdir -p agent tests .streamlit .github/workflows voice_component
+          for f in answers.py auth.py auth_ui.py config.py db.py engine.py knowledge.py llm.py safety.py search.py voice.py voice_component.py __init__.py; do
+            if [ -f "$f" ]; then git mv "$f" "agent/$f"; fi
+          done
+          for f in test_agent.py test_answers.py test_api_clients.py test_app_ui.py test_auth.py test_knowledge.py test_voice.py; do
+            if [ -f "$f" ]; then git mv "$f" "tests/$f"; fi
+          done
+          [ -f config.toml ] && git mv config.toml .streamlit/config.toml || true
+          [ -f secrets.toml.example ] && git mv secrets.toml.example .streamlit/secrets.toml.example || true
+          [ -f tests.yml ] && git mv tests.yml .github/workflows/tests.yml || true
+          [ -f index.html ] && git mv index.html voice_component/index.html || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore project folder structure"
+            git push origin main
+          fi
