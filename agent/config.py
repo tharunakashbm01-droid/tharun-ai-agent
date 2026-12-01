@@ -83,6 +83,24 @@ class Config:
         return " + ".join(parts)
 
 
+def _data_root() -> Path:
+    """Use the project folder when writable, otherwise a writable home folder.
+
+    Streamlit Community Cloud mounts the repository read-only, so runtime files
+    such as the SQLite database and generated reports must live outside it.
+    """
+    override = os.getenv("THARUN_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    try:
+        probe = ROOT / ".tharun_write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return ROOT
+    except OSError:
+        return Path.home() / ".tharun_ai"
+
+
 DEFAULT_KNOWLEDGE_FEEDS = (
     "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-US&gl=US&ceid=US:en",
     "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-US&gl=US&ceid=US:en",
@@ -119,6 +137,6 @@ def load_config() -> Config:
         knowledge_max_items=_int("KNOWLEDGE_MAX_ITEMS", 400, 50, 2000),
         knowledge_auto_refresh=_flag("KNOWLEDGE_AUTO_REFRESH", default=True),
         knowledge_feeds=_knowledge_feeds(),
-        db_path=ROOT / "research_agent.db",
-        reports_dir=ROOT / "reports",
+        db_path=_data_root() / "research_agent.db",
+        reports_dir=_data_root() / "reports",
     )
